@@ -11,6 +11,7 @@ use App\Models\DesignConcept;
 use App\Models\ProductionDocument;
 use App\Models\Project;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -25,8 +26,44 @@ class DesignStudio
         return in_array($project->ai_status, ['planning', 'rendering'], true);
     }
 
+    /**
+     * Why the AI can't run at all, or null when it's set up.
+     */
+    public function setupProblem(): ?string
+    {
+        if (config('ownlabel.ai.driver') !== 'fake' && blank(config('services.anthropic.key'))) {
+            return 'No Anthropic API key is set. Add ANTHROPIC_API_KEY to the .env file, then restart the queue worker.';
+        }
+
+        return null;
+    }
+
+    /**
+     * True when AI work has been queued for a while but no queue worker has
+     * picked it up, which usually means no worker is running. Only the
+     * database queue can be inspected; other drivers report false.
+     */
+    public function queueStalled(int $afterSeconds = 20): bool
+    {
+        $connection = config('queue.default');
+
+        if (config("queue.connections.{$connection}.driver") !== 'database') {
+            return false;
+        }
+
+        return DB::connection(config("queue.connections.{$connection}.connection"))
+            ->table(config("queue.connections.{$connection}.table", 'jobs'))
+            ->whereNull('reserved_at')
+            ->where('available_at', '<=', now()->subSeconds($afterSeconds)->getTimestamp())
+            ->exists();
+    }
+
     public function generate(Project $project, User $user): void
     {
+        if (($problem = $this->setupProblem()) !== null) {
+            throw ValidationException::withMessages(['ai' => $problem]);
+        }
+
         if ($this->isBusy($project)) {
             throw ValidationException::withMessages(['ai' => 'The AI is already working on concepts for this project.']);
         }

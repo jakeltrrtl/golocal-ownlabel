@@ -200,6 +200,10 @@ export type Studio = {
     busy: boolean;
     pending_message: boolean;
     demo_mode: boolean;
+    /** Why the design AI can't run at all, e.g. no API key. */
+    setup_problem: string | null;
+    /** Work is queued but no queue worker has picked it up. */
+    queue_stalled: boolean;
     concepts: Concept[];
     messages: AiMessage[];
     production: ProductionDoc[];

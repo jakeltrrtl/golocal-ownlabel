@@ -47,7 +47,9 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             if ($status === 419) {
-                return back()->with('status', 'Your session expired. Please try again.');
+                Inertia::flash('toast', ['type' => 'error', 'message' => 'Your session expired. Please try again.']);
+
+                return back();
             }
 
             return $response;

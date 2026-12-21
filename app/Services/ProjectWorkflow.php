@@ -159,6 +159,7 @@ class ProjectWorkflow
 
         if ($project->currentStage?->kind === StageKind::AiDesign
             && config('ownlabel.ai.auto_generate')
+            && app(DesignStudio::class)->setupProblem() === null
             && $project->concepts()->doesntExist()
             && $project->ai_status !== 'planning') {
             $project->update(['ai_status' => 'planning', 'ai_error' => null]);

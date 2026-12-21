@@ -23,6 +23,9 @@ class PlanDesignConcepts implements ShouldQueue
 
     public int $tries = 1;
 
+    /** Seconds before the worker kills the job; set from DESIGN_AI_TIMEOUT. */
+    public int $timeout = 960;
+
     public function __construct(public Project $project, public ?User $requestedBy = null)
     {
         $this->timeout = (int) config('ownlabel.ai.timeout', 900) + 60;

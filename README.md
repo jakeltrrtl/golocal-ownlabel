@@ -78,6 +78,12 @@ Limits to know about:
 - **Cutter guides and print specs are drafts.** Always check them against the printer's or supplier's own dieline and specification before artwork goes to print. The page says so as well.
 - **Generation takes time.** Each concept can take a few minutes to draw, and the project page updates by itself when it's ready.
 
+If nothing happens:
+
+- **"Waiting for the background worker".** The work is queued, but no queue worker is running. Start one with `composer dev` locally, or `php artisan queue:work` on a server. Queued work then starts by itself.
+- **"The design AI isn't set up".** `DESIGN_AI_DRIVER` is `claude` but `ANTHROPIC_API_KEY` is empty. Add the key, then restart the queue worker, because a running worker keeps the settings it started with. If you cached the config, run `php artisan config:clear` as well.
+- **"The concepts couldn't be generated".** The AI service returned an error, and the message says which. Details are in `storage/logs/laravel.log`, and `php artisan queue:failed` lists the failed jobs.
+
 ## Running in production
 
 - **Queue worker.** Run `php artisan queue:work` under a process manager. AI jobs can run for up to `DESIGN_AI_TIMEOUT` seconds (900 by default). Keep `DB_QUEUE_RETRY_AFTER` (1020 by default) above that, so a slow job isn't picked up twice.

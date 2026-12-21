@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import InputError from '@/components/input-error';
 import { EmptyState } from '@/components/ownlabel/empty-state';
 import { Badge } from '@/components/ui/badge';
@@ -23,7 +24,7 @@ import { cn } from '@/lib/utils';
 import projects from '@/routes/projects';
 import type { Concept, Studio } from '@/types';
 
-type Can = { design: boolean; approve_design: boolean };
+type Can = { manage: boolean; design: boolean; approve_design: boolean };
 
 export function DesignStudio({
     projectId,
@@ -88,11 +89,21 @@ export function DesignStudio({
     const planning = studio.ai_status === 'planning';
     const generating = planning || studio.ai_status === 'rendering';
 
+    const stalled = studio.queue_stalled;
+
     const generate = () =>
         router.post(
             projects.concepts.generate.url(projectId),
             {},
-            { preserveScroll: true },
+            {
+                preserveScroll: true,
+                onError: (errors) => {
+                    toast.error(
+                        errors.ai ??
+                            'The concepts couldn’t be started. Try again.',
+                    );
+                },
+            },
         );
 
     return (
@@ -110,7 +121,7 @@ export function DesignStudio({
                     <Button
                         variant="outline"
                         onClick={generate}
-                        disabled={generating}
+                        disabled={generating || studio.setup_problem !== null}
                     >
                         {generating ? <Spinner /> : <RefreshCw />}
                         {studio.concepts.length === 0
@@ -126,6 +137,65 @@ export function DesignStudio({
                     <code className="text-xs">DESIGN_AI_DRIVER=claude</code> and
                     an Anthropic API key for real artwork.
                 </p>
+            )}
+
+            {studio.setup_problem && (
+                <div
+                    role="alert"
+                    className="flex gap-3 rounded-md border border-destructive/40 px-3 py-2 text-sm"
+                >
+                    <AlertTriangle
+                        className="mt-0.5 size-4 shrink-0 text-destructive"
+                        aria-hidden
+                    />
+                    <div>
+                        <p className="font-medium">
+                            The design AI isn’t set up
+                        </p>
+                        <p className="text-muted-foreground">
+                            {can.manage
+                                ? studio.setup_problem
+                                : 'Concepts can’t be generated until a director finishes setting up the design AI.'}
+                        </p>
+                    </div>
+                </div>
+            )}
+
+            {stalled && (
+                <div
+                    role="alert"
+                    className="flex gap-3 rounded-md border border-overdue/50 bg-overdue/6 px-3 py-2 text-sm"
+                >
+                    <AlertTriangle
+                        className="mt-0.5 size-4 shrink-0 text-overdue"
+                        aria-hidden
+                    />
+                    <div className="space-y-1">
+                        <p className="font-medium">
+                            Waiting for the background worker
+                        </p>
+                        {can.manage ? (
+                            <p className="text-muted-foreground">
+                                This work is queued, but no queue worker is
+                                running, so it hasn’t started. Run{' '}
+                                <code className="text-xs">composer dev</code> on
+                                your own machine, or{' '}
+                                <code className="text-xs">
+                                    php artisan queue:work
+                                </code>{' '}
+                                on a server. It starts by itself once a worker
+                                is running.
+                            </p>
+                        ) : (
+                            <p className="text-muted-foreground">
+                                This work is queued, but the background worker
+                                isn’t running, so it hasn’t started. Ask a
+                                director to check it. Nothing is lost: it starts
+                                by itself once the worker runs.
+                            </p>
+                        )}
+                    </div>
+                </div>
             )}
 
             {studio.ai_status === 'failed' && studio.ai_error && (
@@ -148,7 +218,7 @@ export function DesignStudio({
                 </div>
             )}
 
-            {planning && (
+            {planning && !stalled && (
                 <div
                     className="flex items-center gap-3 rounded-lg border px-4 py-4 text-sm"
                     aria-live="polite"

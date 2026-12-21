@@ -398,14 +398,17 @@ class ProjectController extends Controller
             ->get();
 
         $pendingMessage = $project->aiMessages()->where('status', 'pending')->exists();
+        $busy = $studio->isBusy($project)
+            || $pendingMessage
+            || $concepts->contains('status', ConceptStatus::Rendering)
+            || $production->contains('status', 'generating');
 
         return [
             'ai_status' => $project->ai_status,
             'ai_error' => $project->ai_error,
-            'busy' => $studio->isBusy($project)
-                || $pendingMessage
-                || $concepts->contains('status', ConceptStatus::Rendering)
-                || $production->contains('status', 'generating'),
+            'busy' => $busy,
+            'setup_problem' => $studio->setupProblem(),
+            'queue_stalled' => $busy && $studio->queueStalled(),
             'pending_message' => $pendingMessage,
             'demo_mode' => config('ownlabel.ai.driver') === 'fake',
             'concepts' => $concepts->map(fn (DesignConcept $concept) => [
