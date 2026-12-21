@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -37,8 +38,20 @@ class Journey extends Model
         return $this->hasMany(Project::class);
     }
 
+    /**
+     * Journeys in the order the board and the brief form list them. The first one
+     * is the default: new projects start on it and the board opens on it. Both
+     * use this order, so a new project never lands on a board nobody is looking at.
+     *
+     * @return Builder<Journey>
+     */
+    public static function inDefaultOrder(): Builder
+    {
+        return static::query()->orderByDesc('is_default')->orderBy('name')->orderBy('id');
+    }
+
     public static function defaultJourney(): ?self
     {
-        return static::query()->orderByDesc('is_default')->orderBy('id')->first();
+        return static::inDefaultOrder()->first();
     }
 }

@@ -125,7 +125,7 @@ class ProjectController extends Controller
                 ])
                 ->values(),
             'journeys' => $user->isDirector()
-                ? Journey::query()->withCount('stages')->orderByDesc('is_default')->orderBy('name')->get()
+                ? Journey::inDefaultOrder()->withCount('stages')->get()
                     ->map(fn (Journey $journey) => ['id' => $journey->id, 'name' => $journey->name, 'is_default' => $journey->is_default, 'stages_count' => $journey->stages_count])
                 : [],
             'people' => $user->isDirector()

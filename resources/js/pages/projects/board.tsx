@@ -9,7 +9,7 @@ import {
     useSensors,
 } from '@dnd-kit/core';
 import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePoll } from '@inertiajs/react';
 import { Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -32,21 +32,30 @@ import { cn } from '@/lib/utils';
 import projects from '@/routes/projects';
 import type { ProjectRow, Stage } from '@/types';
 
-type BoardProject = ProjectRow & { move_to: number[] };
+/** column_id is the column the card sits in: launched projects go in the "Complete" column. */
+type BoardProject = ProjectRow & {
+    move_to: number[];
+    column_id: number | null;
+};
 
 type Props = {
     journeys: { id: number; name: string; is_default: boolean }[];
     journey: { id: number; name: string } | null;
     stages: Stage[];
     projects: BoardProject[];
+    launched_hidden: number;
     filters: { q?: string; mine?: string; completed?: string };
 };
+
+/** How often the board picks up projects that were started or moved elsewhere. */
+const REFRESH_EVERY_MS = 15_000;
 
 export default function Board({
     journeys,
     journey,
     stages,
     projects: items,
+    launched_hidden: launchedHidden,
     filters,
 }: Props) {
     const [activeId, setActiveId] = useState<number | null>(null);
@@ -59,14 +68,36 @@ export default function Board({
         useSensor(KeyboardSensor),
     );
 
+    // New projects (yours from another tab, or anyone else's) and moves made by
+    // other people show up without a reload. It waits while the tab is hidden and
+    // catches up as soon as you come back.
+    const refreshCancel = useRef<(() => void) | null>(null);
+    const { start: resumeRefresh, stop: stopRefresh } = usePoll(
+        REFRESH_EVERY_MS,
+        {
+            only: ['stages', 'projects', 'launched_hidden'],
+            onCancelToken: (token) => {
+                refreshCancel.current = token.cancel;
+            },
+            onFinish: () => {
+                refreshCancel.current = null;
+            },
+        },
+        { background: 'pause', mode: 'rest' },
+    );
+
+    /** Stop refreshing, and drop a refresh on its way, so it can't undo a drag or a filter change. */
+    const pauseRefresh = () => {
+        stopRefresh();
+        refreshCancel.current?.();
+        refreshCancel.current = null;
+    };
+
     const placed = useMemo(
         () =>
             items.map((project) =>
-                moved[project.id] && project.stage
-                    ? {
-                          ...project,
-                          stage: { ...project.stage, id: moved[project.id] },
-                      }
+                moved[project.id]
+                    ? { ...project, column_id: moved[project.id] }
                     : project,
             ),
         [items, moved],
@@ -85,14 +116,18 @@ export default function Board({
                 query[key] = value;
             }
         });
+        pauseRefresh();
         router.get(projects.board.url(), query, {
             preserveState: true,
             replace: true,
+            onFinish: resumeRefresh,
         });
     };
 
-    const onDragStart = (event: DragStartEvent) =>
+    const onDragStart = (event: DragStartEvent) => {
+        pauseRefresh();
         setActiveId(Number(event.active.id));
+    };
 
     const onDragEnd = (event: DragEndEvent) => {
         setActiveId(null);
@@ -103,6 +138,8 @@ export default function Board({
         const stageId = event.over ? Number(event.over.id) : null;
 
         if (!project || stageId === null || stageId === project.stage?.id) {
+            resumeRefresh();
+
             return;
         }
 
@@ -112,6 +149,7 @@ export default function Board({
             toast.error(
                 `You can’t move ${project.reference} to “${target?.name}”.`,
             );
+            resumeRefresh();
 
             return;
         }
@@ -129,13 +167,15 @@ export default function Board({
                         errors.stage ?? 'That move didn’t work. Try again.',
                     );
                 },
-                onFinish: () =>
+                onFinish: () => {
                     setMoved((current) => {
                         const next = { ...current };
                         delete next[project.id];
 
                         return next;
-                    }),
+                    });
+                    resumeRefresh();
+                },
             },
         );
     };
@@ -232,6 +272,7 @@ export default function Board({
                     onDragCancel={() => {
                         setActiveId(null);
                         lastDragEndedAt = Date.now();
+                        resumeRefresh();
                     }}
                 >
                     <div className="-mx-4 flex min-h-[28rem] flex-1 gap-3 overflow-x-auto px-4 pb-4 md:-mx-6 md:px-6">
@@ -240,9 +281,15 @@ export default function Board({
                                 key={stage.id}
                                 stage={stage}
                                 projects={placed.filter(
-                                    (project) => project.stage?.id === stage.id,
+                                    (project) => project.column_id === stage.id,
                                 )}
                                 dragging={active}
+                                launchedHidden={
+                                    stage.kind === 'complete'
+                                        ? launchedHidden
+                                        : 0
+                                }
+                                onShowLaunched={() => reload({ completed: 1 })}
                             />
                         ))}
                     </div>
@@ -259,10 +306,15 @@ function Column({
     stage,
     projects: cards,
     dragging,
+    launchedHidden,
+    onShowLaunched,
 }: {
     stage: Stage;
     projects: BoardProject[];
     dragging: BoardProject | null;
+    /** Launched projects the "Show launched" switch is hiding from this column. */
+    launchedHidden: number;
+    onShowLaunched: () => void;
 }) {
     const { setNodeRef, isOver } = useDroppable({ id: stage.id });
     const color = stageColor(stage.color);
@@ -303,10 +355,28 @@ function Column({
                 {cards.map((project) => (
                     <Card key={project.id} project={project} />
                 ))}
-                {cards.length === 0 && (
-                    <p className="rounded-md border border-dashed border-foreground/10 px-3 py-6 text-center text-xs text-muted-foreground">
-                        Nothing here
-                    </p>
+                {launchedHidden > 0 ? (
+                    <div className="rounded-md border border-dashed border-foreground/10 px-3 py-4 text-center text-xs text-muted-foreground">
+                        <p>
+                            {launchedHidden === 1
+                                ? '1 launched project is hidden.'
+                                : `${launchedHidden} launched projects are hidden.`}
+                        </p>
+                        <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-xs"
+                            onClick={onShowLaunched}
+                        >
+                            Show launched
+                        </Button>
+                    </div>
+                ) : (
+                    cards.length === 0 && (
+                        <p className="rounded-md border border-dashed border-foreground/10 px-3 py-6 text-center text-xs text-muted-foreground">
+                            Nothing here
+                        </p>
+                    )
                 )}
             </div>
         </section>
