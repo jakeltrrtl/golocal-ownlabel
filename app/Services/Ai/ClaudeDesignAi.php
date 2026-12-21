@@ -9,11 +9,14 @@ use App\Models\MediaAsset;
 use App\Models\Project;
 use App\Services\BriefPresenter;
 use App\Support\ImageForAi;
+use App\Support\PackShot;
+use Closure;
 use Illuminate\Support\Collection;
 
 /**
  * Claude as the design studio. Claude reads the brief and example product photos,
- * then writes vector artwork (SVG): label designs, product mockups and cutter guides.
+ * then writes vector artwork (SVG): label designs and cutter guides. Claude describes
+ * the pack's shape once per set of concepts, and PackShot draws the product shots.
  */
 class ClaudeDesignAi implements DesignAi
 {
@@ -31,6 +34,7 @@ Craft rules for SVG artwork
 - Vector shapes and <text> only. Use web-safe font stacks such as "Georgia, 'Times New Roman', serif", "'Helvetica Neue', Arial, sans-serif" or "'Arial Black', Impact, sans-serif". No @font-face, no external URLs, no <script>, no <foreignObject>, no event attributes, and no raster images other than the placeholders described below.
 - Place an approved logo with <image href="#asset-ID" x="…" y="…" width="…" height="…" preserveAspectRatio="xMidYMid meet"/>, using the ID you were given. The app swaps the placeholder for the real file. Keep each logo at least 8 mm wide with clear space around it.
 - Keep important text at least 3 mm inside the label edge, and keep small print at least 2 mm cap height.
+- Keep the SVG lean so it draws quickly: whole-number coordinates, no comments, no unused <defs>, no hidden or duplicated shapes, and <use> for repeated elements. Most strong labels need 20 to 60 elements.
 - Use at most two typefaces and a deliberate palette. Avoid the generic look: no rainbow or neon gradient backgrounds unless the brief asks for them, no centred-everything layout with a single sans-serif, no clip-art fruit or bubbles, no lorem ipsum, no drop shadows on text, and no fake gold foil by default.
 PROMPT;
 
@@ -39,18 +43,27 @@ PROMPT;
         private BriefPresenter $briefs,
     ) {}
 
-    public function planConcepts(Project $project): array
+    public function planConcepts(Project $project, ?Closure $progress = null): array
     {
         $count = max(1, min(5, (int) config('ownlabel.ai.concept_count', 3)));
 
         $content = [
             ...$this->exampleImages($project),
             ['type' => 'text', 'text' => $this->briefBlock($project)."\n\n".$this->logoBlock($project)."\n\n".<<<TASK
-Propose {$count} distinct creative directions for this product's front-of-pack design. Make them genuinely different from each other (tone, hierarchy, colour and typography), and make each one a credible answer to the brief. For each, explain in two or three sentences why it will work for this shopper and shelf.
+Propose {$count} distinct creative directions for this product's front-of-pack design. Make them genuinely different from each other (tone, hierarchy, colour and typography), and make each one a credible answer to the brief. For each, explain in two or three sentences why it will work for this shopper and shelf, and choose the pack colour (glass tint, can, bottle or carton colour) and the closure colour as hex values.
 
 Also decide the pack: its format, a one-line description (size, material, closure), and the size in millimetres of the front-of-pack artwork panel, meaning the part of the label seen face-on. Use the brief's pack size and format where given, otherwise standard dimensions for the category.
+
+Then describe the pack's shape for a studio pack shot, seen face-on on a 1000 × 1000 canvas, centred on x=500 and standing on y=920, at realistic proportions for the pack:
+- body_path: SVG path data (absolute commands only) for the outline of the pack body.
+- closure_path: path data for the cap, lid, pump or seal, or an empty string if there is none.
+- body_box: the bounding box of the whole pack, closure included.
+- label_box: where the front label sits on the body. The label artwork keeps its proportions inside this box.
+- material: what the body is made of.
 TASK],
         ];
+
+        $box = $this->object(['x' => ['type' => 'number'], 'y' => ['type' => 'number'], 'width' => ['type' => 'number'], 'height' => ['type' => 'number']]);
 
         $schema = $this->object([
             'pack' => $this->object([
@@ -58,6 +71,11 @@ TASK],
                 'description' => ['type' => 'string'],
                 'label_width_mm' => ['type' => 'number'],
                 'label_height_mm' => ['type' => 'number'],
+                'material' => ['type' => 'string', 'enum' => PackShot::MATERIALS],
+                'body_path' => ['type' => 'string'],
+                'closure_path' => ['type' => 'string'],
+                'body_box' => $box,
+                'label_box' => $box,
             ]),
             'concepts' => [
                 'type' => 'array',
@@ -71,11 +89,21 @@ TASK],
                     'typography' => ['type' => 'string'],
                     'layout' => ['type' => 'string'],
                     'imagery' => ['type' => 'string'],
+                    'pack_colour' => ['type' => 'string'],
+                    'closure_colour' => ['type' => 'string'],
                 ]),
             ],
         ]);
 
-        $result = $this->claude->structured(self::SYSTEM, $content, $schema, (string) config('ownlabel.ai.effort'), 32000);
+        $result = $this->claude->structured(
+            self::SYSTEM,
+            $content,
+            $schema,
+            (string) config('ownlabel.ai.effort.plan', 'medium'),
+            16000,
+            $this->reporter($progress, expectedChars: 1200 + 1300 * $count),
+            'planning',
+        );
         $data = $result['data'];
 
         if (! isset($data['pack'], $data['concepts']) || ! is_array($data['concepts']) || $data['concepts'] === []) {
@@ -89,10 +117,10 @@ TASK],
         ];
     }
 
-    public function renderConcept(DesignConcept $concept): array
+    public function renderConcept(DesignConcept $concept, ?Closure $progress = null): array
     {
         $project = $concept->project;
-        [$width, $height] = $this->labelSize($concept);
+        [$width, $height] = $concept->labelSize();
 
         $content = [
             ...$this->exampleImages($project),
@@ -104,30 +132,35 @@ TASK],
                 <<<TASK
 Design this direction. Return:
 
-1. label_svg: the flat front-of-pack artwork with viewBox="0 0 {$width} {$height}" (1 unit = 0.1 mm). The artwork fills the whole canvas and runs to the edges.
+1. label_svg: the flat front-of-pack artwork with viewBox="0 0 {$width} {$height}" (1 unit = 0.1 mm). The artwork fills the whole canvas and runs to the edges. The app wraps it onto the pack for the product shot, so draw the label only.
 
-2. mockup_svg: a studio product shot of the pack seen face-on, with viewBox="0 0 1000 1000". Draw a soft backdrop, a subtle ground shadow, and the pack's silhouette with realistic material shading (glass, aluminium, plastic or board as appropriate) including any cap or closure. Place the label artwork exactly once with <image href="#label-artwork" x="…" y="…" width="…" height="…" preserveAspectRatio="none"/> where the label sits on the pack, keeping the label's {$width}:{$height} proportions. Then lay low-opacity highlight and shadow gradients over the label area so it looks wrapped onto the pack. Do not redraw any label artwork in the mockup.
-
-3. notes: two to four sentences for the team: the key decisions, and any placeholder values (net quantity, ABV, flavour name) that need confirming.
+2. notes: two or three sentences for the team: the key decisions, and any placeholder values (net quantity, ABV, flavour name) that need confirming.
 TASK,
             ])],
         ];
 
         $schema = $this->object([
             'label_svg' => ['type' => 'string'],
-            'mockup_svg' => ['type' => 'string'],
             'notes' => ['type' => 'string'],
         ]);
 
-        $result = $this->claude->structured(self::SYSTEM, $content, $schema, (string) config('ownlabel.ai.effort'));
+        $result = $this->claude->structured(
+            self::SYSTEM,
+            $content,
+            $schema,
+            (string) config('ownlabel.ai.effort.artwork', 'low'),
+            24000,
+            $this->reporter($progress, expectedChars: $this->expectedLabelChars()),
+            'drawing',
+        );
 
-        return [...$this->requireStrings($result['data'], ['label_svg', 'mockup_svg', 'notes']), 'model' => $result['model']];
+        return [...$this->requireStrings($result['data'], ['label_svg', 'notes']), 'model' => $result['model']];
     }
 
     public function reviseConcept(DesignConcept $concept, string $message, array $history): array
     {
         $project = $concept->project;
-        [$width, $height] = $this->labelSize($concept);
+        [$width, $height] = $concept->labelSize();
 
         $conversation = collect($history)
             ->map(fn (array $turn) => ($turn['role'] === 'assistant' ? 'You' : 'Team').': '.$turn['content'])
@@ -139,13 +172,13 @@ TASK,
                 $this->briefBlock($project),
                 $this->packBlock($concept),
                 $this->logoBlock($project),
-                "<current_design title=\"{$this->escape($concept->title)}\" version=\"{$concept->version}\">\n<summary>{$concept->summary}</summary>\n<label_svg>\n{$concept->label_svg}\n</label_svg>\n<mockup_svg>\n{$concept->mockup_svg}\n</mockup_svg>\n</current_design>",
+                "<current_design title=\"{$this->escape($concept->title)}\" version=\"{$concept->version}\">\n<summary>{$concept->summary}</summary>\n<label_svg>\n{$concept->label_svg}\n</label_svg>\n</current_design>",
                 $conversation !== '' ? "<conversation>\n{$conversation}\n</conversation>" : null,
                 "Latest message from the team:\n{$message}",
                 <<<TASK
-Reply to the latest message. If it asks for a change to the design, make the change and return the complete updated label_svg (viewBox="0 0 {$width} {$height}") and mockup_svg (viewBox="0 0 1000 1000", label placed with href="#label-artwork"), following the same rules, with revised set to true and an updated title and summary. Keep everything the team didn't ask to change.
+Reply to the latest message. If it asks for a change to the design, make the change and return the complete updated label_svg (viewBox="0 0 {$width} {$height}"), following the same rules, with revised set to true and an updated title and summary. Keep everything the team didn't ask to change. The app wraps the label onto the pack for the product shot.
 
-If the message is a question or doesn't need a visual change, answer it with revised set to false and label_svg and mockup_svg as empty strings, keeping the current title and summary.
+If the message is a question or doesn't need a visual change, answer it with revised set to false and label_svg as an empty string, keeping the current title and summary.
 
 Keep the reply under 120 words and say plainly what you changed.
 TASK,
@@ -158,10 +191,9 @@ TASK,
             'title' => ['type' => 'string'],
             'summary' => ['type' => 'string'],
             'label_svg' => ['type' => 'string'],
-            'mockup_svg' => ['type' => 'string'],
         ]);
 
-        $result = $this->claude->structured(self::SYSTEM, $content, $schema, (string) config('ownlabel.ai.chat_effort'));
+        $result = $this->claude->structured(self::SYSTEM, $content, $schema, (string) config('ownlabel.ai.effort.chat', 'medium'), purpose: 'revision');
         $data = $result['data'];
 
         $revised = (bool) ($data['revised'] ?? false) && trim((string) ($data['label_svg'] ?? '')) !== '';
@@ -172,7 +204,6 @@ TASK,
             'title' => (string) ($data['title'] ?? $concept->title),
             'summary' => (string) ($data['summary'] ?? $concept->summary),
             'label_svg' => $revised ? (string) $data['label_svg'] : '',
-            'mockup_svg' => $revised ? (string) ($data['mockup_svg'] ?? '') : '',
             'model' => $result['model'],
         ];
     }
@@ -223,7 +254,7 @@ TASK,
             ]),
         ]);
 
-        $result = $this->claude->structured(self::SYSTEM, $content, $schema, (string) config('ownlabel.ai.effort'));
+        $result = $this->claude->structured(self::SYSTEM, $content, $schema, (string) config('ownlabel.ai.effort.production', 'high'), purpose: 'production pack');
         $data = $result['data'];
 
         if (! is_string($data['cutter_guide_svg'] ?? null) || ! is_array($data['print_spec'] ?? null)) {
@@ -245,7 +276,7 @@ TASK,
     private function packBlock(DesignConcept $concept): string
     {
         $pack = $concept->direction['pack'] ?? [];
-        [$width, $height] = $this->labelSize($concept);
+        [$width, $height] = $concept->labelSize();
 
         return sprintf(
             '<pack format="%s">%s. Front-of-pack artwork panel: %s × %s mm (viewBox %d × %d).</pack>',
@@ -333,21 +364,51 @@ TASK,
     }
 
     /**
-     * Label viewBox size in 0.1 mm units.
+     * Turn streamed characters into a 0-1 fraction for the progress bar. Thinking
+     * counts as just started; writing fills the bar in proportion to how much of a
+     * typical answer has arrived, slowing as it nears the end so it never stalls
+     * at 100% before the answer is complete.
      *
-     * @return array{0: int, 1: int}
+     * @param  (Closure(float): void)|null  $progress
+     * @return (Closure(string, int): void)|null
      */
-    private function labelSize(DesignConcept $concept): array
+    private function reporter(?Closure $progress, int $expectedChars): ?Closure
     {
-        $pack = $concept->direction['pack'] ?? [];
-        $width = (float) ($pack['label_width_mm'] ?? 0);
-        $height = (float) ($pack['label_height_mm'] ?? 0);
-
-        if ($width < 10 || $height < 10) {
-            [$width, $height] = [80, 100];
+        if ($progress === null) {
+            return null;
         }
 
-        return [(int) round($width * 10), (int) round($height * 10)];
+        return function (string $phase, int $chars) use ($progress, $expectedChars): void {
+            if ($phase !== 'writing') {
+                $progress(0.05);
+
+                return;
+            }
+
+            $x = $chars / max(1, $expectedChars);
+            $curve = $x <= 0.8 ? $x : 0.8 + 0.2 * (1 - exp(-($x - 0.8) / 0.35));
+
+            $progress(min(0.98, 0.1 + 0.88 * $curve));
+        };
+    }
+
+    /**
+     * How long a drawing response usually is, from recent labels, so the progress
+     * bar matches the artwork this team actually gets.
+     */
+    private function expectedLabelChars(): int
+    {
+        $lengths = DesignConcept::query()
+            ->whereNotNull('label_svg')
+            ->whereNotNull('ai_model')
+            ->where('ai_model', '!=', 'fake')
+            ->latest('id')
+            ->limit(10)
+            ->pluck('label_svg')
+            ->map(fn (string $svg) => strlen($svg));
+
+        // JSON escaping adds a little to the raw SVG, and the notes follow it.
+        return (int) round(($lengths->isEmpty() ? 9000 : $lengths->avg()) * 1.06 + 350);
     }
 
     /**

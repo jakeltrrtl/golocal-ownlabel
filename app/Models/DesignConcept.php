@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $label_svg
  * @property string|null $mockup_svg
  * @property ConceptStatus $status
+ * @property int $progress
  * @property string|null $error
  * @property string|null $ai_model
  * @property int|null $created_by
@@ -32,7 +33,7 @@ use Illuminate\Support\Carbon;
  * @property-read Project $project
  * @property-read DesignConcept|null $parent
  */
-#[Fillable(['parent_id', 'version', 'title', 'summary', 'direction', 'label_svg', 'mockup_svg', 'status', 'error', 'ai_model', 'created_by', 'approved_by', 'approved_at'])]
+#[Fillable(['parent_id', 'version', 'title', 'summary', 'direction', 'label_svg', 'mockup_svg', 'status', 'progress', 'error', 'ai_model', 'created_by', 'approved_by', 'approved_at'])]
 class DesignConcept extends Model
 {
     protected function casts(): array
@@ -40,8 +41,27 @@ class DesignConcept extends Model
         return [
             'direction' => 'array',
             'status' => ConceptStatus::class,
+            'progress' => 'integer',
             'approved_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The label artwork's viewBox size, in 0.1 mm units.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public function labelSize(): array
+    {
+        $pack = $this->direction['pack'] ?? [];
+        $width = (float) ($pack['label_width_mm'] ?? 0);
+        $height = (float) ($pack['label_height_mm'] ?? 0);
+
+        if ($width < 10 || $height < 10) {
+            [$width, $height] = [80, 100];
+        }
+
+        return [(int) round($width * 10), (int) round($height * 10)];
     }
 
     /** @return BelongsTo<Project, $this> */

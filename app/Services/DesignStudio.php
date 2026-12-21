@@ -68,7 +68,7 @@ class DesignStudio
             throw ValidationException::withMessages(['ai' => 'The AI is already working on concepts for this project.']);
         }
 
-        $project->update(['ai_status' => 'planning', 'ai_error' => null]);
+        $project->update(['ai_status' => 'planning', 'ai_error' => null, 'ai_progress' => 0, 'ai_started_at' => null]);
         $project->log('ai_requested', 'asked the AI for new design concepts', $user);
 
         PlanDesignConcepts::dispatch($project, $user)->afterCommit();

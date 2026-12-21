@@ -30,6 +30,8 @@ use Illuminate\Support\Collection;
  * @property Carbon|null $target_date
  * @property string $ai_status
  * @property string|null $ai_error
+ * @property Carbon|null $ai_started_at
+ * @property int|null $ai_progress
  * @property int|null $created_by
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -38,7 +40,7 @@ use Illuminate\Support\Collection;
  * @property-read User|null $creator
  * @property-read Collection<int, User> $members
  */
-#[Fillable(['reference', 'name', 'status', 'brief_form_id', 'brief_schema', 'brief', 'journey_id', 'current_stage_id', 'stage_entered_at', 'target_date', 'ai_status', 'ai_error', 'created_by'])]
+#[Fillable(['reference', 'name', 'status', 'brief_form_id', 'brief_schema', 'brief', 'journey_id', 'current_stage_id', 'stage_entered_at', 'target_date', 'ai_status', 'ai_error', 'ai_started_at', 'ai_progress', 'created_by'])]
 class Project extends Model
 {
     use HasFactory;
@@ -51,6 +53,8 @@ class Project extends Model
             'brief' => 'array',
             'stage_entered_at' => 'datetime',
             'target_date' => 'date',
+            'ai_started_at' => 'datetime',
+            'ai_progress' => 'integer',
         ];
     }
 

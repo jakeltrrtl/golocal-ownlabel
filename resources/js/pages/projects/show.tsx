@@ -146,8 +146,9 @@ export default function ShowProject(props: Props) {
     const [editOpen, setEditOpen] = useState(false);
     const [teamOpen, setTeamOpen] = useState(false);
 
+    // Every 2 seconds while the AI works, so the progress bar keeps moving.
     const { start, stop } = usePoll(
-        3000,
+        2000,
         {
             only: [
                 'studio',

@@ -28,7 +28,7 @@ class DesignStudioController extends Controller
 
         $this->studio->generate($project, $request->user());
 
-        Inertia::flash('toast', ['type' => 'info', 'message' => 'The AI is drafting new concepts. This can take a few minutes.']);
+        Inertia::flash('toast', ['type' => 'info', 'message' => 'The AI is drafting new concepts. You can follow its progress on this page.']);
 
         return back();
     }

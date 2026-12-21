@@ -6,6 +6,7 @@ use App\Contracts\DesignAi;
 use App\Enums\ConceptStatus;
 use App\Models\AiMessage;
 use App\Services\Ai\AiException;
+use App\Support\PackShot;
 use App\Support\SvgArtwork;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -30,7 +31,7 @@ class ReviseDesignConcept implements ShouldQueue
         $this->timeout = (int) config('ownlabel.ai.timeout', 900) + 60;
     }
 
-    public function handle(DesignAi $ai, SvgArtwork $svg): void
+    public function handle(DesignAi $ai, SvgArtwork $svg, PackShot $packShots): void
     {
         $message = $this->message;
         $concept = $message->concept;
@@ -66,8 +67,9 @@ class ReviseDesignConcept implements ShouldQueue
                     'summary' => $result['summary'] !== '' ? $result['summary'] : $concept->summary,
                     'direction' => $concept->direction,
                     'label_svg' => $svg->sanitize($result['label_svg']),
-                    'mockup_svg' => $result['mockup_svg'] !== '' ? $svg->sanitize($result['mockup_svg']) : $concept->mockup_svg,
+                    'mockup_svg' => $svg->sanitize($packShots->forConcept($concept)),
                     'status' => ConceptStatus::Ready,
+                    'progress' => 100,
                     'ai_model' => $result['model'],
                     'created_by' => $message->user_id,
                 ]);

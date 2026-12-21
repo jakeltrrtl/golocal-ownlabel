@@ -149,6 +149,8 @@ export type Concept = {
         imagery?: string | null;
     } | null;
     status: ConceptStatus;
+    /** How far the AI has got drawing this concept, 0-100. */
+    progress: number;
     error: string | null;
     label_url: string | null;
     mockup_url: string | null;
@@ -194,6 +196,17 @@ export type ProductionDoc = {
     created_at: string | null;
 };
 
+export type Generation = {
+    /** waiting: queued; planning: choosing directions; drawing: drawing every concept at once. */
+    step: 'waiting' | 'planning' | 'drawing';
+    percent: number;
+    plan_percent: number;
+    ready: number;
+    total: number;
+    concept_ids: number[];
+    started_at: string | null;
+};
+
 export type Studio = {
     ai_status: string;
     ai_error: string | null;
@@ -204,6 +217,8 @@ export type Studio = {
     setup_problem: string | null;
     /** Work is queued but no queue worker has picked it up. */
     queue_stalled: boolean;
+    /** Progress of the set of concepts being generated now, if any. */
+    generation: Generation | null;
     concepts: Concept[];
     messages: AiMessage[];
     production: ProductionDoc[];

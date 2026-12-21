@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import InputError from '@/components/input-error';
 import { EmptyState } from '@/components/ownlabel/empty-state';
+import { GenerationProgress } from '@/components/project/generation-progress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -45,9 +46,19 @@ export function DesignStudio({
             ]);
         });
 
-        return Array.from(map.values()).map((versions) =>
-            versions.sort((a, b) => a.version - b.version || a.id - b.id),
-        );
+        // Newest set of concepts first, keeping each set in the order it was planned.
+        const setOf = (versions: Concept[]) =>
+            (versions[0].created_at ?? '').slice(0, 19);
+
+        return Array.from(map.values())
+            .map((versions) =>
+                versions.sort((a, b) => a.version - b.version || a.id - b.id),
+            )
+            .sort(
+                (a, b) =>
+                    setOf(b).localeCompare(setOf(a)) ||
+                    a[0].root_id - b[0].root_id,
+            );
     }, [studio.concepts]);
 
     const approved = studio.concepts.find(
@@ -68,13 +79,22 @@ export function DesignStudio({
             versions.some((concept) => concept.id === selected?.id),
         ) ?? [];
 
-    // Jump to a new version when the AI finishes a revision of the concept being viewed.
+    // Jump to the first concept of a new set as soon as it's planned, and to a
+    // new version when the AI finishes a revision of the concept being viewed.
     const seen = useRef(new Set(studio.concepts.map((concept) => concept.id)));
     useEffect(() => {
         const fresh = studio.concepts.filter(
             (concept) => !seen.current.has(concept.id),
         );
         fresh.forEach((concept) => seen.current.add(concept.id));
+        const newSet = fresh.find((concept) => concept.parent_id === null);
+
+        if (newSet) {
+            setSelectedId(newSet.id);
+
+            return;
+        }
+
         const revision = fresh.find(
             (concept) =>
                 concept.parent_id !== null &&
@@ -218,23 +238,11 @@ export function DesignStudio({
                 </div>
             )}
 
-            {planning && !stalled && (
-                <div
-                    className="flex items-center gap-3 rounded-lg border px-4 py-4 text-sm"
-                    aria-live="polite"
-                >
-                    <Spinner />
-                    <div>
-                        <p className="font-medium">
-                            Reading the brief and example products
-                        </p>
-                        <p className="text-muted-foreground">
-                            The AI is planning a few different design
-                            directions. Artwork follows straight after; it
-                            usually takes a few minutes.
-                        </p>
-                    </div>
-                </div>
+            {studio.generation && !stalled && (
+                <GenerationProgress
+                    generation={studio.generation}
+                    concepts={studio.concepts}
+                />
             )}
 
             {studio.concepts.length === 0 && !planning ? (
@@ -301,8 +309,13 @@ export function DesignStudio({
                                                 alt=""
                                                 className="size-full object-contain"
                                             />
-                                        ) : (
+                                        ) : latest.status === 'rendering' ? (
                                             <Spinner />
+                                        ) : (
+                                            <AlertTriangle
+                                                className="size-4 text-destructive"
+                                                aria-hidden
+                                            />
                                         )}
                                     </span>
                                     <span className="min-w-0">
@@ -353,7 +366,7 @@ export function DesignStudio({
 
 function statusText(concept: Concept): string {
     return {
-        rendering: 'Drawing artwork…',
+        rendering: `Drawing… ${concept.progress}%`,
         ready: 'Ready to review',
         approved: 'Approved',
         rejected: 'Not chosen',
@@ -460,7 +473,7 @@ function ConceptView({
                         aria-live="polite"
                     >
                         <Spinner />
-                        Drawing the label and pack shot…
+                        Drawing the label… {concept.progress}%
                     </div>
                 ) : concept.status === 'failed' ? (
                     <div className="max-w-sm px-6 text-center text-sm">

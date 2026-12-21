@@ -162,7 +162,7 @@ class ProjectWorkflow
             && app(DesignStudio::class)->setupProblem() === null
             && $project->concepts()->doesntExist()
             && $project->ai_status !== 'planning') {
-            $project->update(['ai_status' => 'planning', 'ai_error' => null]);
+            $project->update(['ai_status' => 'planning', 'ai_error' => null, 'ai_progress' => 0, 'ai_started_at' => null]);
             PlanDesignConcepts::dispatch($project, $actor)->afterCommit();
         }
     }

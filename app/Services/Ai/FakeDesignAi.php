@@ -6,27 +6,33 @@ use App\Contracts\DesignAi;
 use App\Models\DesignConcept;
 use App\Models\Project;
 use App\Services\BriefPresenter;
+use App\Support\PackShot;
+use Closure;
 
 /**
  * Offline stand-in for Claude (DESIGN_AI_DRIVER=fake): draws simple placeholder
  * artwork from the brief so the whole workflow can be demoed and tested for free.
+ * Set DESIGN_AI_FAKE_DELAY to make each step take that many seconds, to see the
+ * progress bar at work.
  */
 class FakeDesignAi implements DesignAi
 {
     private const DIRECTIONS = [
-        ['title' => 'Bold Shelf Stopper', 'palette' => [['name' => 'Signal red', 'hex' => '#D7263D'], ['name' => 'Ink', 'hex' => '#1B1B1E'], ['name' => 'Paper', 'hex' => '#F4F1EA']], 'typography' => "'Arial Black', Impact, sans-serif"],
-        ['title' => 'Crafted Heritage', 'palette' => [['name' => 'Forest', 'hex' => '#1F4D3A'], ['name' => 'Brass', 'hex' => '#B08D57'], ['name' => 'Cream', 'hex' => '#F3EBDD']], 'typography' => "Georgia, 'Times New Roman', serif"],
-        ['title' => 'Clean Modern', 'palette' => [['name' => 'Navy', 'hex' => '#14213D'], ['name' => 'Citrus', 'hex' => '#FCA311'], ['name' => 'White', 'hex' => '#FFFFFF']], 'typography' => "'Helvetica Neue', Arial, sans-serif"],
+        ['title' => 'Bold Shelf Stopper', 'palette' => [['name' => 'Signal red', 'hex' => '#D7263D'], ['name' => 'Ink', 'hex' => '#1B1B1E'], ['name' => 'Paper', 'hex' => '#F4F1EA']], 'typography' => "'Arial Black', Impact, sans-serif", 'pack_colour' => '#cfd9d4', 'closure_colour' => '#1B1B1E'],
+        ['title' => 'Crafted Heritage', 'palette' => [['name' => 'Forest', 'hex' => '#1F4D3A'], ['name' => 'Brass', 'hex' => '#B08D57'], ['name' => 'Cream', 'hex' => '#F3EBDD']], 'typography' => "Georgia, 'Times New Roman', serif", 'pack_colour' => '#3a5a40', 'closure_colour' => '#B08D57'],
+        ['title' => 'Clean Modern', 'palette' => [['name' => 'Navy', 'hex' => '#14213D'], ['name' => 'Citrus', 'hex' => '#FCA311'], ['name' => 'White', 'hex' => '#FFFFFF']], 'typography' => "'Helvetica Neue', Arial, sans-serif", 'pack_colour' => '#e9ecef', 'closure_colour' => '#14213D'],
     ];
 
     public function __construct(private BriefPresenter $briefs) {}
 
-    public function planConcepts(Project $project): array
+    public function planConcepts(Project $project, ?Closure $progress = null): array
     {
         $count = max(1, min(3, (int) config('ownlabel.ai.concept_count', 3)));
 
+        $this->pretendToWork($progress);
+
         return [
-            'pack' => ['format' => 'bottle', 'description' => 'Standard pack for the category', 'label_width_mm' => 80, 'label_height_mm' => 100],
+            'pack' => ['format' => 'bottle', 'description' => 'Standard pack for the category', 'label_width_mm' => 80, 'label_height_mm' => 100, ...PackShot::standardShape('bottle')],
             'concepts' => array_map(fn (array $direction) => [
                 ...$direction,
                 'summary' => "A placeholder \"{$direction['title']}\" direction for {$project->name}. Switch DESIGN_AI_DRIVER to claude for real concepts.",
@@ -37,11 +43,12 @@ class FakeDesignAi implements DesignAi
         ];
     }
 
-    public function renderConcept(DesignConcept $concept): array
+    public function renderConcept(DesignConcept $concept, ?Closure $progress = null): array
     {
+        $this->pretendToWork($progress);
+
         return [
             'label_svg' => $this->label($concept, $concept->title),
-            'mockup_svg' => $this->mockup($concept),
             'notes' => 'Placeholder artwork generated without AI.',
             'model' => 'fake',
         ];
@@ -59,7 +66,6 @@ class FakeDesignAi implements DesignAi
             'title' => $concept->title,
             'summary' => $concept->summary ?? '',
             'label_svg' => $wantsChange ? $this->label($concept, $concept->title, mb_strimwidth($message, 0, 40, '…')) : '',
-            'mockup_svg' => $wantsChange ? $this->mockup($concept) : '',
             'model' => 'fake',
         ];
     }
@@ -130,21 +136,22 @@ SVG,
 SVG;
     }
 
-    private function mockup(DesignConcept $concept): string
+    /**
+     * Report progress in steps over DESIGN_AI_FAKE_DELAY seconds (instantly by default).
+     *
+     * @param  (Closure(float): void)|null  $progress
+     */
+    private function pretendToWork(?Closure $progress): void
     {
-        return <<<'SVG'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f4f2"/><stop offset="1" stop-color="#dcdcd8"/></linearGradient>
-    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0.25"/><stop offset="0.3" stop-color="#fff" stop-opacity="0.25"/><stop offset="0.7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.3"/></linearGradient>
-  </defs>
-  <rect width="1000" height="1000" fill="url(#bg)"/>
-  <ellipse cx="500" cy="930" rx="230" ry="26" fill="#000" opacity="0.18"/>
-  <rect x="455" y="70" width="90" height="70" rx="10" fill="#2b2b2b"/>
-  <path d="M440 140 h120 v80 q0 40 60 90 v600 q0 30 -30 30 h-240 q-30 0 -30 -30 v-600 q60 -50 60 -90z" fill="#3a5a40" opacity="0.92"/>
-  <image href="#label-artwork" x="390" y="420" width="220" height="275" preserveAspectRatio="none"/>
-  <rect x="380" y="310" width="240" height="620" rx="20" fill="url(#shine)"/>
-</svg>
-SVG;
+        $delay = (float) config('ownlabel.ai.fake_delay', 0);
+        $steps = 10;
+
+        for ($step = 1; $step <= $steps; $step++) {
+            if ($delay > 0) {
+                usleep((int) ($delay / $steps * 1_000_000));
+            }
+
+            $progress?->__invoke(min(0.98, $step / $steps));
+        }
     }
 }

@@ -56,12 +56,13 @@ DESIGN_AI_DRIVER=claude
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-`config/ownlabel.php` sets the model, the effort level and the number of concepts. Every setting can be overridden from `.env` (`DESIGN_AI_*`). The default model is Anthropic's most capable model for this work, which handles both reading the brief (including example product photos) and producing the artwork.
+`config/ownlabel.php` sets the model, the effort for each step and the number of concepts. Every setting can be overridden from `.env` (`DESIGN_AI_*`). The default model is Anthropic's most capable model for this work, which handles both reading the brief (including example product photos) and producing the artwork.
 
 What the AI does:
 
-- **Plans concepts.** It reads the brief, the example product photos and the ticked claims, then proposes distinct design directions with a palette, typography, layout and pack size.
-- **Draws each concept as SVG.** Each concept gets flat front-of-pack label artwork at true proportions (1 unit = 0.1 mm) and a face-on pack shot that wraps the label onto the bottle, can or box. Approved logos from the media library are placed by reference and embedded when the artwork is served.
+- **Plans concepts.** It reads the brief, the example product photos and the ticked claims, then proposes distinct design directions with a palette, typography, layout and pack colours. It also decides the pack (format, size and shape) once for the whole set.
+- **Draws every concept at the same time.** Each concept gets flat front-of-pack label artwork at true proportions (1 unit = 0.1 mm). Approved logos from the media library are placed by reference and embedded when the artwork is served.
+- **Pack shots.** The app draws each pack shot itself from the planned shape, in the concept's colours, and wraps the label onto it, so the AI only has to draw the label. If the planned shape can't be used, a standard shape for the format is used instead.
 - **Revises through chat.** Each change request creates a new version, and earlier versions are kept. Questions get an answer without creating a new version.
 - **Drafts the production pack.** It produces a cutter guide SVG and a structured print spec.
 
@@ -70,13 +71,20 @@ How it's built:
 - Every request streams, uses adaptive thinking, and returns JSON that matches a schema.
 - Requests opt in to Anthropic's server-side refusal fallback. If a safety classifier wrongly declines a harmless packaging brief, the request is retried on another model instead of failing.
 - All generated SVG is sanitised before it's stored, with scripts, event handlers and remote references stripped. It's also served with a locked-down Content Security Policy.
-- Concepts render in parallel when you run more than one queue worker.
+- The concepts in a set are drawn in parallel, each in its own PHP process (Laravel's `Concurrency`), so even a single queue worker draws them together. Set `CONCURRENCY_DRIVER=sync` to draw them one at a time on hosts that don't allow PHP to start processes.
+- The project page shows a progress bar, filled from the AI's streamed output: one part for planning and one for each concept.
 
 Limits to know about:
 
 - **Photorealistic pack shots.** Claude produces vector artwork and illustrated pack mockups, not photographs. For photoreal lifestyle or studio shots, give the approved label artwork to an image-generation model as a separate step. `App\Contracts\DesignAi` is the place to add one.
 - **Cutter guides and print specs are drafts.** Always check them against the printer's or supplier's own dieline and specification before artwork goes to print. The page says so as well.
-- **Generation takes time.** Each concept can take a few minutes to draw, and the project page updates by itself when it's ready.
+- **Generation takes time.** A set usually takes a minute or two, and the progress bar shows where it's up to. See below for how to make it faster.
+
+Speed:
+
+- **Real timings are logged.** Each AI request writes a line to `storage/logs/laravel.log` with how long it took, the time to the first output, and the tokens used. The project's activity log says how long each set took overall.
+- **Effort.** Higher effort can give more considered work, but takes longer. The defaults are `DESIGN_AI_PLAN_EFFORT=medium` (planning, where the creative decisions are made), `DESIGN_AI_ARTWORK_EFFORT=low` (drawing a direction that's already decided), `DESIGN_AI_CHAT_EFFORT=medium` and `DESIGN_AI_PRODUCTION_EFFORT=high`. If the artwork looks less considered than you'd like, set `DESIGN_AI_ARTWORK_EFFORT=medium`. `DESIGN_AI_EFFORT` is no longer used.
+- **Fast mode.** `DESIGN_AI_SPEED=fast` streams output up to about 2.5 times faster, at twice the per-token price. It's off by default. If fast mode is rate limited, the request is retried at standard speed.
 
 If nothing happens:
 
@@ -86,7 +94,8 @@ If nothing happens:
 
 ## Running in production
 
-- **Queue worker.** Run `php artisan queue:work` under a process manager. AI jobs can run for up to `DESIGN_AI_TIMEOUT` seconds (900 by default). Keep `DB_QUEUE_RETRY_AFTER` (1020 by default) above that, so a slow job isn't picked up twice.
+- **Queue worker.** Run `php artisan queue:work` under a process manager. Each AI request can run for up to `DESIGN_AI_TIMEOUT` seconds (900 by default). Keep `DB_QUEUE_RETRY_AFTER` (1020 by default) above that plus 60, so a slow job isn't picked up twice. Restart the worker after changing `.env` or deploying (`php artisan queue:restart`).
+- **Parallel drawing.** The worker starts one `php artisan` process per concept while a set is drawn, so PHP needs `proc_open` enabled. With SQLite, the processes wait up to `DB_BUSY_TIMEOUT` milliseconds (5000) for each other's writes.
 - **Scheduler.** Add `* * * * * php artisan schedule:run` to cron. It sends overdue reminders (`projects:send-reminders`) at 08:30 on weekdays, and each flag is reminded at most once a day.
 - **Mail.** Configure `MAIL_*` so flags, reminders and invites reach people by email. Flags also appear in the in-app inbox.
 - **First login.** Self-registration is turned off. Create the first director with `php artisan ownlabel:create-director you@example.com "Your Name"`, which prints a link for setting a password. After that, directors invite everyone else from **People**.

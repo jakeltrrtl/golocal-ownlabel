@@ -35,7 +35,7 @@ class AppServiceProvider extends ServiceProvider
                 ],
             );
 
-            return new ClaudeClient($client, (string) config('ownlabel.ai.model'));
+            return new ClaudeClient($client, (string) config('ownlabel.ai.model'), (string) config('ownlabel.ai.speed', 'standard'));
         });
 
         $this->app->bind(DesignAi::class, fn ($app) => config('ownlabel.ai.driver') === 'fake'

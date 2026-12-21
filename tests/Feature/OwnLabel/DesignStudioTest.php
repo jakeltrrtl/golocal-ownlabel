@@ -7,6 +7,7 @@ use App\Models\DesignConcept;
 use App\Services\Ai\AiException;
 use App\Services\Ai\FakeDesignAi;
 use App\Services\BriefPresenter;
+use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Concerns\BuildsProjects;
@@ -74,10 +75,10 @@ class DesignStudioTest extends TestCase
     {
         $this->app->bind(DesignAi::class, fn ($app) => new class($app->make(BriefPresenter::class)) extends FakeDesignAi
         {
-            public function renderConcept(DesignConcept $concept): array
+            public function renderConcept(DesignConcept $concept, ?Closure $progress = null): array
             {
                 return [
-                    ...parent::renderConcept($concept),
+                    ...parent::renderConcept($concept, $progress),
                     'label_svg' => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000"><script>alert(1)</script><rect width="800" height="1000" fill="#fff" onclick="alert(2)"/><image href="https://evil.test/x.png"/></svg>',
                 ];
             }

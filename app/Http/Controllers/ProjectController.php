@@ -30,6 +30,7 @@ use App\Services\ProjectWorkflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -372,10 +373,59 @@ class ProjectController extends Controller
      *
      * @return array<string, mixed>
      */
+    /**
+     * How far the current set of concepts has got, for the progress bar. Planning
+     * the directions counts as one part and each concept as another; the concepts
+     * are drawn in parallel, so their parts fill at the same time.
+     *
+     * @param  Collection<int, DesignConcept>  $concepts
+     * @return array{step: string, percent: int, plan_percent: int, ready: int, total: int, concept_ids: list<int>, started_at: string|null}|null
+     */
+    private function generation(Project $project, Collection $concepts): ?array
+    {
+        if (! in_array($project->ai_status, ['planning', 'rendering'], true)) {
+            return null;
+        }
+
+        $startedAt = $project->ai_started_at?->toIso8601String();
+
+        if ($project->ai_status === 'planning') {
+            $total = (int) config('ownlabel.ai.concept_count', 3);
+            $plan = $project->ai_progress ?? 0;
+
+            return [
+                'step' => $project->ai_started_at === null ? 'waiting' : 'planning',
+                'percent' => (int) round($plan / ($total + 1)),
+                'plan_percent' => $plan,
+                'ready' => 0,
+                'total' => $total,
+                'concept_ids' => [],
+                'started_at' => $startedAt,
+            ];
+        }
+
+        $batch = $concepts->filter(fn (DesignConcept $concept) => $concept->parent_id === null
+            && ($project->ai_started_at === null
+                ? $concept->status === ConceptStatus::Rendering
+                : $concept->created_at >= $project->ai_started_at))->values();
+
+        $drawn = $batch->sum(fn (DesignConcept $concept) => $concept->status === ConceptStatus::Rendering ? $concept->progress : 100);
+
+        return [
+            'step' => 'drawing',
+            'percent' => (int) min(99, round((100 + $drawn) / ($batch->count() + 1))),
+            'plan_percent' => 100,
+            'ready' => $batch->where('status', ConceptStatus::Ready)->count(),
+            'total' => $batch->count(),
+            'concept_ids' => $batch->pluck('id')->all(),
+            'started_at' => $startedAt,
+        ];
+    }
+
     private function studio(Project $project, DesignStudio $studio): array
     {
         $concepts = $project->concepts()
-            ->select(['id', 'project_id', 'parent_id', 'version', 'title', 'summary', 'direction', 'status', 'error', 'approved_by', 'approved_at', 'created_at', 'updated_at'])
+            ->select(['id', 'project_id', 'parent_id', 'version', 'title', 'summary', 'direction', 'status', 'progress', 'error', 'approved_by', 'approved_at', 'created_at', 'updated_at'])
             ->with('approver:id,name')
             ->orderBy('id')
             ->get();
@@ -411,6 +461,7 @@ class ProjectController extends Controller
             'queue_stalled' => $busy && $studio->queueStalled(),
             'pending_message' => $pendingMessage,
             'demo_mode' => config('ownlabel.ai.driver') === 'fake',
+            'generation' => $this->generation($project, $concepts),
             'concepts' => $concepts->map(fn (DesignConcept $concept) => [
                 'id' => $concept->id,
                 'root_id' => $rootOf($concept->id),
@@ -420,6 +471,7 @@ class ProjectController extends Controller
                 'summary' => $concept->summary,
                 'direction' => $concept->direction,
                 'status' => $concept->status->value,
+                'progress' => $concept->progress,
                 'error' => $concept->error,
                 'label_url' => $hasArtwork($concept) ? ProjectPresenter::labelUrl($concept) : null,
                 'mockup_url' => $hasArtwork($concept) ? ProjectPresenter::mockupUrl($concept) : null,
