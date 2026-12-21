@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\MediaStatus;
+use App\Models\MediaAsset;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -38,10 +40,34 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'name' => config('app.name'),
-            'auth' => [
-                'user' => $request->user(),
-            ],
+            'auth' => fn () => $this->auth($request),
+            'badges' => fn () => $request->user() ? [
+                'inbox' => $request->user()->actionItems()->open()->count(),
+                'unread' => $request->user()->unreadNotifications()->count(),
+                'media_pending' => $request->user()->isDirector()
+                    ? MediaAsset::query()->where('status', MediaStatus::Pending)->count()
+                    : 0,
+            ] : null,
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function auth(Request $request): array
+    {
+        $user = $request->user()?->loadMissing('company');
+
+        return [
+            'user' => $user ? [
+                ...$user->only(['id', 'name', 'email', 'email_verified_at', 'created_at', 'updated_at', 'job_title']),
+                'two_factor_enabled' => $user->two_factor_confirmed_at !== null,
+                'role' => $user->role->value,
+                'role_label' => $user->role->label(),
+                'company' => $user->company?->name,
+                'is_director' => $user->isDirector(),
+            ] : null,
         ];
     }
 }

@@ -102,5 +102,6 @@ export default function Login({ status, canResetPassword }: Props) {
 
 Login.layout = {
     title: 'Log in to your account',
-    description: 'Go Local Own Label — sign in with the account your director set up for you',
+    description:
+        'Go Local Own Label — sign in with the account your director set up for you',
 };

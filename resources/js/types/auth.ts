@@ -1,3 +1,5 @@
+import type { Role } from './ownlabel';
+
 export type User = {
     id: number;
     name: string;
@@ -7,6 +9,11 @@ export type User = {
     two_factor_enabled?: boolean;
     created_at: string;
     updated_at: string;
+    job_title?: string | null;
+    role: Role;
+    role_label: string;
+    company: string | null;
+    is_director: boolean;
     [key: string]: unknown;
 };
 

@@ -14,6 +14,11 @@ return [
     |
     */
 
+    'anthropic' => [
+        // Leave empty to let the SDK find credentials itself (e.g. an `ant auth login` profile).
+        'key' => env('ANTHROPIC_API_KEY'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],
